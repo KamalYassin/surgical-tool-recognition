@@ -1,3 +1,4 @@
+
 """Baseline frame classifier models for laparoscopic tool recognition."""
 
 from __future__ import annotations

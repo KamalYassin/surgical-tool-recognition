@@ -43,25 +43,25 @@ DATASET_ROOT = PROJECT_ROOT / "data" / "raw" / "CholecT45"
 
 
 @st.cache_data(show_spinner=False)
-def load_validation_annotations() -> pd.DataFrame:
-    """Load validation annotations in ascending filename order."""
+def load_split_annotations(split: str) -> pd.DataFrame:
+    """Load split annotations in ascending filename order."""
 
-    annotations_path = DATASET_ROOT / "valid" / "_classes.csv"
+    annotations_path = DATASET_ROOT / split / "_classes.csv"
     dataframe = pd.read_csv(annotations_path).sort_values("filename").reset_index(drop=True)
     return dataframe
 
 
 @st.cache_data(show_spinner=False)
-def run_validation_inference() -> tuple[list[str], pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Run model inference on the validation set and cache probabilities/labels."""
+def run_split_inference(split: str) -> tuple[list[str], pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Run model inference on a dataset split and cache probabilities/labels."""
 
     device = get_device()
     model = get_model(CHECKPOINT_PATH, device)
-    annotations = load_validation_annotations()
+    annotations = load_split_annotations(split)
 
     dataset = CholecT45ToolDataset(
         root_dir=DATASET_ROOT,
-        split="valid",
+        split=split,
         transform=get_eval_transforms(),
     )
     dataset.annotations = annotations
@@ -96,31 +96,67 @@ def temporal_demo() -> None:
     """Render the temporal comparison page."""
 
     st.header("Temporal Consistency Demo")
-    st.caption("Compare raw frame-level predictions against moving average and EMA smoothing.")
+    st.caption("Compare raw frame-level predictions against moving average and EMA smoothing on the test split.")
 
     if not CHECKPOINT_PATH.exists():
         st.error(f"Checkpoint not found: {CHECKPOINT_PATH}")
         return
 
-    window_size = st.selectbox("Moving average window size", options=[3, 5, 7], index=1)
-    ema_alpha = st.slider("EMA alpha", min_value=0.1, max_value=0.9, value=0.8, step=0.1)
-    threshold = st.slider("Decision threshold", min_value=0.1, max_value=0.9, value=0.5, step=0.1)
     num_rows = st.slider("Example frames to display", min_value=5, max_value=25, value=10, step=5)
+    baseline_threshold = st.slider(
+        "Baseline Threshold",
+        min_value=0.1,
+        max_value=0.9,
+        value=0.5,
+        step=0.1,
+    )
+    window_size = st.selectbox(
+        "Moving Average Window Size",
+        options=[3, 5, 7],
+        index=0,
+    )
+    moving_average_threshold = st.slider(
+        "Moving Average Threshold",
+        min_value=0.1,
+        max_value=0.9,
+        value=0.4,
+        step=0.1,
+    )
+    ema_alpha = st.slider(
+        "EMA Alpha",
+        min_value=0.1,
+        max_value=0.9,
+        value=0.8,
+        step=0.1,
+    )
+    ema_threshold = st.slider(
+        "EMA Threshold",
+        min_value=0.1,
+        max_value=0.9,
+        value=0.5,
+        step=0.1,
+    )
 
     try:
-        class_names, annotations, probabilities_df, labels_df = run_validation_inference()
+        class_names, annotations, probabilities_df, labels_df = run_split_inference("test")
     except Exception as error:  # pragma: no cover - UI safety path
-        st.error(f"Could not run validation inference: {error}")
+        st.error(f"Could not run test inference: {error}")
         return
 
     probabilities = probabilities_df.to_numpy()
     labels = labels_df.to_numpy()
 
-    baseline_predictions = apply_threshold(probabilities, threshold=threshold)
-    moving_average_probabilities = moving_average_smoothing(probabilities, window_size=window_size)
-    moving_average_predictions = apply_threshold(moving_average_probabilities, threshold=threshold)
+    baseline_predictions = apply_threshold(probabilities, threshold=baseline_threshold)
+    moving_average_probabilities = moving_average_smoothing(
+        probabilities,
+        window_size=window_size,
+    )
+    moving_average_predictions = apply_threshold(
+        moving_average_probabilities,
+        threshold=moving_average_threshold,
+    )
     ema_probabilities = exponential_moving_average(probabilities, alpha=ema_alpha)
-    ema_predictions = apply_threshold(ema_probabilities, threshold=threshold)
+    ema_predictions = apply_threshold(ema_probabilities, threshold=ema_threshold)
 
     baseline_metrics = compute_multilabel_metrics(labels, baseline_predictions)
     moving_average_metrics = compute_multilabel_metrics(labels, moving_average_predictions)
@@ -154,7 +190,7 @@ def temporal_demo() -> None:
         baseline_predictions=baseline_predictions,
         ema_predictions=ema_predictions,
         class_names=class_names,
-        threshold=threshold,
+        threshold=baseline_threshold,
         num_rows=num_rows,
     )
     st.dataframe(prediction_rows, use_container_width=True)
